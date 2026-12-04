@@ -158,6 +158,7 @@ module TestResults =
                                     _,
                                     _,
                                     _) as binding ],
+                         _,
                          _) when id.[0].idText = originalTestName ->
                         testMethodBinding <- Some binding
                     | _ -> ()
