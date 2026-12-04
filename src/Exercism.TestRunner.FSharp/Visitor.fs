@@ -10,17 +10,14 @@ type SyntaxVisitor() =
 
     default this.VisitInput(input: ParsedInput): ParsedInput =
         match input with
-        | ParsedInput.ImplFile(ParsedImplFileInput(file, isScript, qualName, pragmas, hashDirectives, modules, isLastCompiland, trivia, identifiers)) ->
+        | ParsedInput.ImplFile(ParsedImplFileInput(file, isScript, qualName, hashDirectives, modules, flags, trivia, identifiers)) ->
             ParsedInput.ImplFile
                 (ParsedImplFileInput
-                    (file, isScript, qualName, pragmas, hashDirectives,
-                     List.map this.VisitSynModuleOrNamespace modules, isLastCompiland, this.VisitParsedImplFileInputTrivia(trivia), identifiers))
-        | ParsedInput.SigFile(ParsedSigFileInput(file, qualifiedName, pragmas, directives, synModuleOrNamespaceSigs, trivia, identifiers)) ->
-            ParsedInput.SigFile(ParsedSigFileInput(file, qualifiedName, pragmas, directives, synModuleOrNamespaceSigs, trivia, identifiers))
+                    (file, isScript, qualName, hashDirectives,
+                     List.map this.VisitSynModuleOrNamespace modules, flags, trivia, identifiers))
+        | ParsedInput.SigFile(ParsedSigFileInput(file, qualifiedName, directives, synModuleOrNamespaceSigs, trivia, identifiers)) ->
+            ParsedInput.SigFile(ParsedSigFileInput(file, qualifiedName, directives, synModuleOrNamespaceSigs, trivia, identifiers))
 
-    abstract VisitParsedImplFileInputTrivia : ParsedImplFileInputTrivia -> ParsedImplFileInputTrivia    
-    default this.VisitParsedImplFileInputTrivia(trivia: ParsedImplFileInputTrivia) = trivia
-    
     abstract VisitSynModuleOrNamespace: SynModuleOrNamespace -> SynModuleOrNamespace
 
     default this.VisitSynModuleOrNamespace(modOrNs: SynModuleOrNamespace): SynModuleOrNamespace =
@@ -39,8 +36,8 @@ type SyntaxVisitor() =
         | SynModuleDecl.NestedModule(sci, isRecursive, decls, isContinuing, range, trivia) ->
             SynModuleDecl.NestedModule
                 (this.VisitSynComponentInfo sci, isRecursive, decls |> List.map this.VisitSynModuleDecl, isContinuing, range, trivia)
-        | SynModuleDecl.Let(isRecursive, bindings, range) ->
-            SynModuleDecl.Let(isRecursive, bindings |> List.map this.VisitSynBinding, range)
+        | SynModuleDecl.Let(isRecursive, bindings, range, trivia) ->
+            SynModuleDecl.Let(isRecursive, bindings |> List.map this.VisitSynBinding, range, trivia)
         | SynModuleDecl.Expr(expr, range) -> SynModuleDecl.Expr(this.VisitSynExpr expr, range)
         | SynModuleDecl.Types(typeDefs, range) ->
             SynModuleDecl.Types(typeDefs |> List.map this.VisitSynTypeDefn, range)
@@ -70,13 +67,6 @@ type SyntaxVisitor() =
         | SynLongIdent(idents, dotRanges, identTriviaOptions) ->
             SynLongIdent(this.VisitLongIdent(idents), dotRanges, identTriviaOptions)
 
-    abstract VisitSynExprAndBang: SynExprAndBang -> SynExprAndBang
-
-    default this.VisitSynExprAndBang(synExpr: SynExprAndBang): SynExprAndBang =
-        match synExpr with
-        | SynExprAndBang(debugPointAtBinding, isUse, isFromSource, synPat, synExpr, range, synExprAndBangTrivia) ->
-            SynExprAndBang(debugPointAtBinding, isUse, isFromSource, this.VisitSynPat synPat, this.VisitSynExpr synExpr, range, synExprAndBangTrivia)
-        
     abstract VisitSynExpr: SynExpr -> SynExpr
 
     default this.VisitSynExpr(synExpr: SynExpr): SynExpr =
@@ -107,11 +97,11 @@ type SyntaxVisitor() =
                      (fun (typ, expr, leftParenRange, sep, rightParentRange) ->
                          (this.VisitSynType typ, this.VisitSynExpr expr, leftParenRange, sep, rightParentRange)),
                  copyInfo |> Option.map (fun (expr, opt) -> (this.VisitSynExpr expr, opt)),
-                 recordFields |> List.map this.VisitRecordField, range)
+                 recordFields |> List.map this.VisitRecordFieldOrSpread, range)
         | SynExpr.AnonRecd(isStruct, copyInfo, recordFields, range, trivia) ->
             SynExpr.AnonRecd
                 (isStruct, copyInfo |> Option.map (fun (expr, opt) -> (this.VisitSynExpr expr, opt)),
-                 recordFields |> List.map this.VisitAnonRecordField, range, trivia)
+                 recordFields |> List.map this.VisitAnonRecordFieldOrSpread, range, trivia)
         | SynExpr.New(isProtected, typeName, expr, range) ->
             SynExpr.New(isProtected, this.VisitSynType typeName, this.VisitSynExpr expr, range)
         | SynExpr.ObjExpr(objType, argOptions, withKeyword, bindings, members, extraImpls, newExprRange, range) ->
@@ -148,9 +138,11 @@ type SyntaxVisitor() =
             SynExpr.TypeApp
                 (this.VisitSynExpr expr, lESSrange, typeNames |> List.map this.VisitSynType, commaRanges, gREATERrange,
                  typeArgsRange, range)
-        | SynExpr.LetOrUse(isRecursive, isUse, bindings, body, range, trivia) ->
+        | SynExpr.LetOrUse letOrUse ->
             SynExpr.LetOrUse
-                (isRecursive, isUse, bindings |> List.map this.VisitSynBinding, this.VisitSynExpr body, range, trivia)
+                { letOrUse with
+                    Bindings = letOrUse.Bindings |> List.map this.VisitSynBinding
+                    Body = this.VisitSynExpr letOrUse.Body }
         | SynExpr.TryWith(tryExpr, withCases, withRange, range, trySeqPoint, withSeqPoint) ->
             SynExpr.TryWith
                 (this.VisitSynExpr tryExpr, withCases |> List.map this.VisitSynMatchClause, withRange, range,
@@ -209,16 +201,12 @@ type SyntaxVisitor() =
         | SynExpr.JoinIn(expr, inrange, expr2, range) ->
             SynExpr.JoinIn(this.VisitSynExpr expr, inrange, this.VisitSynExpr expr2, range)
         | SynExpr.ImplicitZero(range) -> SynExpr.ImplicitZero(range)
-        | SynExpr.YieldOrReturn(info, expr, range) -> SynExpr.YieldOrReturn(info, this.VisitSynExpr expr, range)
-        | SynExpr.YieldOrReturnFrom(info, expr, range) ->
-            SynExpr.YieldOrReturnFrom(info, this.VisitSynExpr expr, range)
-        | SynExpr.LetOrUseBang(seqPoint, isUse, isFromSource, pat, rhsExpr, andBangs, bodyExpr, range, trivia) ->
-            SynExpr.LetOrUseBang
-                (seqPoint, isUse, isFromSource, this.VisitSynPat pat, this.VisitSynExpr rhsExpr,
-                 andBangs |> List.map this.VisitSynExprAndBang, this.VisitSynExpr bodyExpr, range, trivia)
+        | SynExpr.YieldOrReturn(info, expr, range, trivia) -> SynExpr.YieldOrReturn(info, this.VisitSynExpr expr, range, trivia)
+        | SynExpr.YieldOrReturnFrom(info, expr, range, trivia) ->
+            SynExpr.YieldOrReturnFrom(info, this.VisitSynExpr expr, range, trivia)
         | SynExpr.MatchBang(seqPoint, expr, clauses, range, trivia) ->
             SynExpr.MatchBang(seqPoint, this.VisitSynExpr expr, clauses |> List.map this.VisitSynMatchClause, range, trivia)
-        | SynExpr.DoBang(expr, range) -> SynExpr.DoBang(this.VisitSynExpr expr, range)
+        | SynExpr.DoBang(expr, range, trivia) -> SynExpr.DoBang(this.VisitSynExpr expr, range, trivia)
         | SynExpr.LibraryOnlyILAssembly(a, typs, exprs, typs2, range) ->
             SynExpr.LibraryOnlyILAssembly
                 (a, List.map this.VisitSynType typs, List.map this.VisitSynExpr exprs,
@@ -246,19 +234,43 @@ type SyntaxVisitor() =
     default this.VisitSynInterpolatedStringPart(part: SynInterpolatedStringPart): SynInterpolatedStringPart =
         match part with
         | SynInterpolatedStringPart.String(value, range) -> SynInterpolatedStringPart.String(value, range) 
-        | SynInterpolatedStringPart.FillExpr(fillExpr, qualifiers) -> SynInterpolatedStringPart.FillExpr(this.VisitSynExpr fillExpr, Option.map this.VisitIdent qualifiers)
+        | SynInterpolatedStringPart.FillExpr(fillExpr, formatting) -> SynInterpolatedStringPart.FillExpr(this.VisitSynExpr fillExpr, formatting)
 
     abstract VisitRecordField: SynExprRecordField -> SynExprRecordField
     default this.VisitRecordField(recordField: SynExprRecordField) =
         match recordField with
-        | SynExprRecordField(fieldName, equalsRange, synExprOption, blockSeparator) ->
-            SynExprRecordField(this.VisitRecordFieldName fieldName, equalsRange, Option.map this.VisitSynExpr synExprOption, blockSeparator)
+        | SynExprRecordField(fieldName, equalsRange, synExprOption, range) ->
+            SynExprRecordField(this.VisitRecordFieldName fieldName, equalsRange, Option.map this.VisitSynExpr synExprOption, range)
+
+    abstract VisitRecordFieldOrSpread: SynExprRecordFieldOrSpread -> SynExprRecordFieldOrSpread
+    default this.VisitRecordFieldOrSpread(fieldOrSpread: SynExprRecordFieldOrSpread) =
+        match fieldOrSpread with
+        | SynExprRecordFieldOrSpread.Field(field, blockSeparator) ->
+            SynExprRecordFieldOrSpread.Field(this.VisitRecordField field, blockSeparator)
+        | SynExprRecordFieldOrSpread.Spread(spread, blockSeparator) ->
+            SynExprRecordFieldOrSpread.Spread(this.VisitSynExprSpread spread, blockSeparator)
+
+    abstract VisitSynExprSpread: SynExprSpread -> SynExprSpread
+    default this.VisitSynExprSpread(spread: SynExprSpread) =
+        match spread with
+        | SynExprSpread(spreadRange, expr, range) -> SynExprSpread(spreadRange, this.VisitSynExpr expr, range)
 
     abstract VisitRecordFieldName: RecordFieldName -> RecordFieldName
     default this.VisitRecordFieldName((ident: SynLongIdent, correct: bool)) = (this.VisitSynLongIdent ident, correct)
 
-    abstract VisitAnonRecordField: (SynLongIdent * range option * SynExpr) -> SynLongIdent * range option * SynExpr
-    default this.VisitAnonRecordField((ident: SynLongIdent, r: range option, expr: SynExpr)) = (this.VisitSynLongIdent ident, r, this.VisitSynExpr expr)
+    abstract VisitAnonRecordField: SynExprAnonRecordField -> SynExprAnonRecordField
+    default this.VisitAnonRecordField(field: SynExprAnonRecordField) =
+        match field with
+        | SynExprAnonRecordField(ident, equalsRange, expr, range) ->
+            SynExprAnonRecordField(this.VisitSynLongIdent ident, equalsRange, this.VisitSynExpr expr, range)
+
+    abstract VisitAnonRecordFieldOrSpread: SynExprAnonRecordFieldOrSpread -> SynExprAnonRecordFieldOrSpread
+    default this.VisitAnonRecordFieldOrSpread(fieldOrSpread: SynExprAnonRecordFieldOrSpread) =
+        match fieldOrSpread with
+        | SynExprAnonRecordFieldOrSpread.Field(field, blockSeparator) ->
+            SynExprAnonRecordFieldOrSpread.Field(this.VisitAnonRecordField field, blockSeparator)
+        | SynExprAnonRecordFieldOrSpread.Spread(spread, blockSeparator) ->
+            SynExprAnonRecordFieldOrSpread.Spread(this.VisitSynExprSpread spread, blockSeparator)
 
     abstract VisitAnonRecordTypeField: (Ident * SynType) -> Ident * SynType
     default this.VisitAnonRecordTypeField((ident: Ident, t: SynType)) = (this.VisitIdent ident, this.VisitSynType t)
@@ -329,19 +341,19 @@ type SyntaxVisitor() =
             SynMemberDefn.ImplicitCtor
                 (Option.map this.VisitSynAccess access, attrs |> List.map this.VisitSynAttributeList,
                  this.VisitSynPat ctorArgs, Option.map this.VisitIdent selfIdentifier, this.VisitPreXmlDoc(doc), range, trivia)
-        | SynMemberDefn.ImplicitInherit(inheritType, inheritArgs, inheritAlias, range) ->
+        | SynMemberDefn.ImplicitInherit(inheritType, inheritArgs, inheritAlias, range, trivia) ->
             SynMemberDefn.ImplicitInherit
                 (this.VisitSynType inheritType, this.VisitSynExpr inheritArgs, Option.map this.VisitIdent inheritAlias,
-                 range)
-        | SynMemberDefn.LetBindings(bindings, isStatic, isRecursive, range) ->
-            SynMemberDefn.LetBindings(bindings |> List.map this.VisitSynBinding, isStatic, isRecursive, range)
+                 range, trivia)
+        | SynMemberDefn.LetBindings(bindings, isStatic, isRecursive, range, trivia) ->
+            SynMemberDefn.LetBindings(bindings |> List.map this.VisitSynBinding, isStatic, isRecursive, range, trivia)
         | SynMemberDefn.AbstractSlot(valSig, flags, range, trivia) ->
             SynMemberDefn.AbstractSlot(this.VisitSynValSig valSig, flags, range, trivia)
         | SynMemberDefn.Interface(typ, withKeyword, members, range) ->
             SynMemberDefn.Interface
                 (this.VisitSynType typ, withKeyword, Option.map (List.map this.VisitSynMemberDefn) members, range)
-        | SynMemberDefn.Inherit(typ, ident, range) ->
-            SynMemberDefn.Inherit(this.VisitSynType typ, Option.map this.VisitIdent ident, range)
+        | SynMemberDefn.Inherit(typ, ident, range, trivia) ->
+            SynMemberDefn.Inherit(Option.map this.VisitSynType typ, Option.map this.VisitIdent ident, range, trivia)
         | SynMemberDefn.ValField(fld, range) -> SynMemberDefn.ValField(this.VisitSynField fld, range)
         | SynMemberDefn.NestedType(typeDefn, access, range) ->
             SynMemberDefn.NestedType(this.VisitSynTypeDefn typeDefn, Option.map this.VisitSynAccess access, range)
@@ -467,9 +479,7 @@ type SyntaxVisitor() =
         | SynPat.Record(pats, range) ->
             SynPat.Record
                 (pats
-                 |> List.map
-                     (fun ((longIdent, ident), r, pat) ->
-                         ((this.VisitLongIdent longIdent, this.VisitIdent ident), r, this.VisitSynPat pat)), range)
+                 |> List.map this.VisitNamePatPairField, range)
         | SynPat.Null(range) -> SynPat.Null(range)
         | SynPat.OptionalVal(ident, range) -> SynPat.OptionalVal(this.VisitIdent ident, range)
         | SynPat.IsInst(typ, range) -> SynPat.IsInst(this.VisitSynType typ, range)
@@ -488,7 +498,14 @@ type SyntaxVisitor() =
         match ctorArgs with
         | SynArgPats.Pats(pats) -> SynArgPats.Pats(pats |> List.map this.VisitSynPat)
         | SynArgPats.NamePatPairs(pats, range, trivia) ->
-            SynArgPats.NamePatPairs(pats |> List.map (fun (ident, r, pat) -> (this.VisitIdent ident, r, this.VisitSynPat pat)), range, trivia)
+            SynArgPats.NamePatPairs(pats |> List.map this.VisitNamePatPairField, range, trivia)
+
+    abstract VisitNamePatPairField: NamePatPairField -> NamePatPairField
+
+    default this.VisitNamePatPairField(field: NamePatPairField): NamePatPairField =
+        match field with
+        | NamePatPairField(fieldName, equalsRange, range, pat, blockSeparator) ->
+            NamePatPairField(this.VisitSynLongIdent fieldName, equalsRange, range, this.VisitSynPat pat, blockSeparator)
 
     abstract VisitSynComponentInfo: SynComponentInfo -> SynComponentInfo
 
@@ -531,7 +548,7 @@ type SyntaxVisitor() =
             SynTypeDefnSimpleRepr.Enum(enumCases |> List.map this.VisitSynEnumCase, range)
         | SynTypeDefnSimpleRepr.Record(access, recordFields, range) ->
             SynTypeDefnSimpleRepr.Record
-                (Option.map this.VisitSynAccess access, recordFields |> List.map this.VisitSynField, range)
+                (Option.map this.VisitSynAccess access, recordFields |> List.map this.VisitSynFieldOrSpread, range)
         | SynTypeDefnSimpleRepr.General(typeDefKind, a, b, c, d, e, pats, range) ->
             SynTypeDefnSimpleRepr.General(this.VisitSynTypeDefnKind typeDefKind, a, b, c, d, e, pats, range) // TODO
         | SynTypeDefnSimpleRepr.LibraryOnlyILAssembly(ilType, range) ->
@@ -551,10 +568,10 @@ type SyntaxVisitor() =
 
     default this.VisitSynExceptionDefnRepr(sedr: SynExceptionDefnRepr): SynExceptionDefnRepr =
         match sedr with
-        | SynExceptionDefnRepr(attrs, unionCase, longId, doc, access, range) ->
+        | SynExceptionDefnRepr(attrs, unionCase, longId, doc, access, range, trivia) ->
             SynExceptionDefnRepr
                 (attrs |> List.map this.VisitSynAttributeList, this.VisitSynUnionCase unionCase, longId, this.VisitPreXmlDoc(doc),
-                 Option.map this.VisitSynAccess access, range)
+                 Option.map this.VisitSynAccess access, range, trivia)
 
     abstract VisitSynAttribute: SynAttribute -> SynAttribute
 
@@ -584,6 +601,14 @@ type SyntaxVisitor() =
             SynEnumCase
                 (attrs |> List.map this.VisitSynAttributeList, this.VisitSynIdent ident, this.VisitSynExpr expr,
                  this.VisitPreXmlDoc(doc), trivia, range)
+
+    abstract VisitSynFieldOrSpread: SynFieldOrSpread -> SynFieldOrSpread
+
+    default this.VisitSynFieldOrSpread(fieldOrSpread: SynFieldOrSpread): SynFieldOrSpread =
+        match fieldOrSpread with
+        | SynFieldOrSpread.Field(field) -> SynFieldOrSpread.Field(this.VisitSynField field)
+        | SynFieldOrSpread.Spread(SynTypeSpread(spreadRange, ty, range)) ->
+            SynFieldOrSpread.Spread(SynTypeSpread(spreadRange, this.VisitSynType ty, range))
 
     abstract VisitSynField: SynField -> SynField
 
