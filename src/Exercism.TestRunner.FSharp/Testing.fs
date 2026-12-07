@@ -3,6 +3,7 @@ module Exercism.TestRunner.FSharp.Testing
 open System.Diagnostics
 open System.IO
 open System.Text.RegularExpressions
+open System.Threading.Tasks
 open System.Xml.Serialization
 open Exercism.TestRunner.FSharp.Core
 open Exercism.TestRunner.FSharp.Rewrite
@@ -235,13 +236,15 @@ module TestResults =
         |> Seq.sortBy (fun testResult -> testResult.Line)
         |> Seq.toArray
 
+    let private serializer = lazy (XmlSerializer(typeof<XmlTestRun>))
+
+    /// Builds the serializer for the test results file, which is slow the first time.
+    let warmUp () = serializer.Force() |> ignore
+
     let parse originalTestCode originalTestTree context =
         use fileStream = File.OpenRead(context.TestResultsFile)
 
-        let result =
-            XmlSerializer(typeof<XmlTestRun>)
-                .Deserialize(fileStream)
-            :?> XmlTestRun
+        let result = serializer.Value.Deserialize(fileStream) :?> XmlTestRun
 
         result.Results
         |> Option.ofObj
@@ -347,6 +350,14 @@ let runTests context =
         try
             File.WriteAllText(context.TestsFile, rewrittenTestCode.ToString())
             File.WriteAllText(context.ProjectFile, rewrittenProjectFile.ToString())
+
+            // The machine has two CPUs, and from here this process mostly waits while the compiler and
+            // the tests run. Meanwhile, another thread gets the code that reads the test results and
+            // writes results.json ready, which saves about 0.1 s.
+            Task.Run(fun () ->
+                TestResults.warmUp ()
+                Output.warmUp ())
+            |> ignore
 
             match DotnetCli.runTests originalTestCode originalTestTree context with
             | DotnetCli.TestRunSuccess testResults -> testRunFromTestRunnerSuccess testResults

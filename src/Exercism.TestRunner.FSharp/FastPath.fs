@@ -2,7 +2,9 @@
 ///
 /// Why it is faster: `dotnet restore` and `dotnet build` each start MSBuild, evaluate the project and
 /// resolve its packages. That costs about 3 s per run and gives the same answer for every solution with
-/// the same project file. Here we only run the compiler on the solution's files.
+/// the same project file. Here we only run the compiler on the solution's files. The compiler is a copy
+/// built into a native program (`NativeCompiler` below), because starting the SDK's own compiler takes
+/// longer than the compile itself.
 ///
 /// How the project file is still respected: the shapes/ folder holds one template project for each
 /// distinct project file in the track's history (a "shape"). At image build, the SDK builds each template
@@ -218,9 +220,30 @@ let private compilerArguments shapeDirectory runDirectory projectName rootNamesp
 // brackets after it, so we add that.
 let private errorLine = Regex(@"^/.+\(\d+,\d+\): error FS\d+: ", RegexOptions.Compiled)
 
-let private runCompiler shapeDirectory solutionDirectory responseFile =
-    let fsc = File.ReadAllText(Path.Combine(shapeDirectory, "fsc.path")).Trim()
-    let psi = ProcessStartInfo("dotnet", $"\"{fsc}\" @\"{responseFile}\"")
+// The F# compiler built into a native program (src/Exercism.TestRunner.FSharp.Compiler). It is the same
+// compiler as the SDK's fsc.dll and takes the same arguments. It starts in a few milliseconds, where
+// `dotnet fsc.dll` spends over a second starting .NET and compiling the compiler's own code with the JIT.
+let NativeCompiler = "/opt/test-runner/bin/fsc-native"
+
+type private Compiler =
+    | Native of sdkCompiler: string
+    | Sdk of sdkCompiler: string
+
+let private runCompiler compiler solutionDirectory responseFile =
+    let psi =
+        match compiler with
+        | Native sdkCompiler ->
+            // The compiler reads this file from its own folder, so the native compiler is told where
+            // the SDK keeps it.
+            let manifest = Path.Combine(Path.GetDirectoryName(sdkCompiler), "default.win32manifest")
+            let psi = ProcessStartInfo(NativeCompiler, $"--win32manifest:\"{manifest}\" @\"{responseFile}\"")
+            // The compiler runs for a fraction of a second, so time spent collecting garbage is wasted.
+            // This lets it allocate 1 GB (a hexadecimal number of bytes) before the first collection.
+            // A typical compile allocates about 200 MB.
+            psi.Environment["DOTNET_GCgen0size"] <- "40000000"
+            psi
+        | Sdk sdkCompiler -> ProcessStartInfo("dotnet", $"\"{sdkCompiler}\" @\"{responseFile}\"")
+
     psi.WorkingDirectory <- solutionDirectory
     psi.RedirectStandardOutput <- true
     psi.RedirectStandardError <- true
@@ -229,6 +252,21 @@ let private runCompiler shapeDirectory solutionDirectory responseFile =
     let stderr = p.StandardError.ReadToEndAsync()
     p.WaitForExit()
     p.ExitCode, stdout.Result + "\n" + stderr.Result
+
+let private compileWith compiler (context: TestRunContext) solutionDirectory responseFile assembly =
+    let exitCode, output = runCompiler compiler solutionDirectory responseFile
+
+    let errorLines =
+        output.Split('\n')
+        |> Array.map (fun line -> line.TrimEnd('\r'))
+        |> Array.filter (fun line -> line.Contains(": error FS") || line.StartsWith("error FS"))
+
+    match exitCode, errorLines with
+    | 0, [||] -> Compiled assembly
+    | 0, _ -> NotUsed "compiler reported errors but succeeded"
+    | _, [||] -> NotUsed "compiler failed without reporting errors"
+    | _, lines when not (lines |> Array.forall (fun (line: string) -> errorLine.IsMatch line)) -> NotUsed "compiler errors without a location"
+    | _, lines -> CompileErrors(lines |> Array.map (fun line -> $"{line} [{Path.GetFullPath(context.ProjectFile)}]"))
 
 let compile (context: TestRunContext) : CompileResult =
     let solutionDirectory = Path.GetDirectoryName(Path.GetFullPath(context.ProjectFile))
@@ -252,15 +290,17 @@ let compile (context: TestRunContext) : CompileResult =
                 let responseFile = Path.Combine(runDirectory, "fsc.rsp")
                 File.WriteAllLines(responseFile, arguments)
 
-                let exitCode, output = runCompiler shapeDirectory solutionDirectory responseFile
-                let errorLines =
-                    output.Split('\n')
-                    |> Array.map (fun line -> line.TrimEnd('\r'))
-                    |> Array.filter (fun line -> line.Contains(": error FS") || line.StartsWith("error FS"))
+                let assembly = Path.Combine(runDirectory, projectName + ".dll")
+                let compileWith compiler = compileWith compiler context solutionDirectory responseFile assembly
+                let sdkCompiler = File.ReadAllText(Path.Combine(shapeDirectory, "fsc.path")).Trim()
 
-                match exitCode, errorLines with
-                | 0, [||] -> Compiled(Path.Combine(runDirectory, projectName + ".dll"))
-                | 0, _ -> NotUsed "compiler reported errors but succeeded"
-                | _, [||] -> NotUsed "compiler failed without reporting errors"
-                | _, lines when not (lines |> Array.forall (fun (line: string) -> errorLine.IsMatch line)) -> NotUsed "compiler errors without a location"
-                | _, lines -> CompileErrors(lines |> Array.map (fun line -> $"{line} [{Path.GetFullPath(context.ProjectFile)}]"))
+                if File.Exists NativeCompiler then
+                    // If the native compiler gives anything other than an assembly or ordinary compile
+                    // errors (it crashed, for example), the SDK's compiler compiles the solution.
+                    match compileWith (Native sdkCompiler) with
+                    | NotUsed reason ->
+                        printfn $"Native compiler not used: %s{reason}"
+                        compileWith (Sdk sdkCompiler)
+                    | result -> result
+                else
+                    compileWith (Sdk sdkCompiler)

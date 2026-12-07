@@ -17,8 +17,8 @@
     <Compile Include="Visitor.fs" />
     <Compile Include="Rewrite.fs" />
     <Compile Include="FastPath.fs" />
-    <Compile Include="Testing.fs" />
     <Compile Include="Output.fs" />
+    <Compile Include="Testing.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 

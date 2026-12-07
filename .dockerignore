@@ -5,3 +5,6 @@
 !/src/Exercism.TestRunner.FSharp
 /src/Exercism.TestRunner.FSharp/bin
 /src/Exercism.TestRunner.FSharp/obj
+!/src/Exercism.TestRunner.FSharp.Compiler
+/src/Exercism.TestRunner.FSharp.Compiler/bin
+/src/Exercism.TestRunner.FSharp.Compiler/obj
