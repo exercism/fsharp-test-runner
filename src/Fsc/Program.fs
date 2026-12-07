@@ -47,7 +47,7 @@ let private useHugePages () =
 ///
 /// Compiles the solution and its tests into the scratch folder, and tells the
 /// runner (which reads our standard output) how it went:
-///   OK, if the assembly was written
+///   OK, if the assembly was written, then the tests' bindings (see TestSource)
 ///   ERRORS, then the compiler's messages
 /// If this process dies, the runner sees neither word and compiles the solution itself.
 [<EntryPoint>]
@@ -86,7 +86,12 @@ let main argv =
 
         match outcome with
         | Compiler.Compiled ->
-            out.Write "OK\n"
+            let bindings =
+                project.Sources
+                |> List.zip sources
+                |> List.collect (fun (text, source) -> TestSource.parse (Path.Combine(inputDir, source)) text)
+
+            out.Write("OK\n" + TestSource.encode bindings)
             out.Flush()
             0
         | Compiler.Failed message ->

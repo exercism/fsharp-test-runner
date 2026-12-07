@@ -27,6 +27,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../Runner/TestSource.fs" />
     <Compile Include="../Runner/Compiler.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>

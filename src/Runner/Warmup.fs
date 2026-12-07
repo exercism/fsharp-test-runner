@@ -44,14 +44,15 @@ module Tests =
 
 let run (level: string) =
     try
-        let source =
-            "[<Fact>]\nlet ``passes`` () =\n    1 |> should equal 1\n\n[<Fact>]\nlet ``fails`` () = 1 |> should equal 2\n"
+        let bindings: TestSource.Binding list =
+            [ { Name = "passes"; Code = "1 |> should equal 1" }
+              { Name = "fails"; Code = "1 |> should equal 2" } ]
 
         let types =
             typeof<Shape>.DeclaringType.GetNestedTypes()
             |> Array.filter (fun t -> t.Name = (if level = "light" then "Light" else "Tests"))
 
-        let tests = TestRun.discover types [ TestSource.parse source ]
+        let tests = TestRun.discover types [ bindings ]
 
         TestRun.run tests null (TimeSpan.FromSeconds 5.0) (TimeSpan.FromSeconds 5.0) (Stopwatch.StartNew())
         |> Results.writeTests null

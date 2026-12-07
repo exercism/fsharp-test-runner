@@ -20,13 +20,15 @@ let private mark (clock: Stopwatch) (label: string) =
     if timing then
         Console.Error.WriteLine(string (int clock.Elapsed.TotalMilliseconds) + " ms  " + label)
 
-let private readSources (inputDir: string) (project: Compiler.Project) =
+/// Parses the tests' source files in this process. The compiler process does this
+/// in a normal run, so this is only needed when that process did not report.
+let private parseSources (inputDir: string) (project: Compiler.Project) =
     project.Sources
     |> List.map (fun source ->
         let path = Path.Combine(inputDir, source)
 
         if File.Exists path then
-            TestSource.parse (File.ReadAllText path)
+            TestSource.parse path (File.ReadAllText path)
         else
             [])
 
@@ -81,7 +83,7 @@ let private deleteScratch (scratch: string) =
 
 /// Compiles inside this process. This is the slow way. We use it when the
 /// separate compiler process did not report a result.
-let private compileHere (clock: Stopwatch) (inputDir: string) (resultsPath: string) (scratch: string) (project: Compiler.Project) sources =
+let private compileHere (clock: Stopwatch) (inputDir: string) (resultsPath: string) (scratch: string) (project: Compiler.Project) =
     Directory.CreateDirectory scratch |> ignore
 
     let args =
@@ -97,7 +99,7 @@ let private compileHere (clock: Stopwatch) (inputDir: string) (resultsPath: stri
 
     match outcome with
     | Compiler.Failed message -> Results.writeError resultsPath message
-    | Compiler.Compiled -> runTests clock resultsPath scratch sources
+    | Compiler.Compiled -> runTests clock resultsPath scratch (parseSources inputDir project)
 
 let private run (clock: Stopwatch) (inputDir: string) (resultsPath: string) (scratch: string) =
     match Directory.GetFiles(inputDir, "*.fsproj") |> Array.tryHead with
@@ -106,10 +108,7 @@ let private run (clock: Stopwatch) (inputDir: string) (resultsPath: string) (scr
         let project = Compiler.readProject projectFile
 
         // The compiler is running in its own process and takes longer than what
-        // follows. So before reading its report, this process reads the tests'
-        // source and gets ready to run tests.
-        let sources = readSources inputDir project
-
+        // follows. So before reading its report, this process gets ready to run tests.
         match Environment.GetEnvironmentVariable "RUNNER_WARM" with
         | "none" -> ()
         | null -> Warmup.run "light"
@@ -119,15 +118,15 @@ let private run (clock: Stopwatch) (inputDir: string) (resultsPath: string) (scr
         let report = readReport ()
         mark clock "compiler reported"
 
-        if report = "OK\n" then
-            runTests clock resultsPath scratch sources
+        if report.StartsWith "OK\n" then
+            runTests clock resultsPath scratch [ TestSource.decode report 3 ]
         elif report.StartsWith "ERRORS\n" && report.Length > 7 && not (report.Contains "native code") then
             Results.writeError resultsPath (report.Substring 7)
         else
             // The compiler process died, or it lacked a piece of itself. (A message
             // about native code means that: the natively compiled compiler holds
             // only the code that was known to be needed when it was built.)
-            compileHere clock inputDir resultsPath scratch project sources
+            compileHere clock inputDir resultsPath scratch project
 
 /// run.sh calls this after the runner process died during the tests.
 let private recover (resultsPath: string) (scratch: string) =

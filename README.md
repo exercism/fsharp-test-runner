@@ -31,8 +31,8 @@ Sixteen broken solutions (made by `scripts/make-fixtures.py`) gave these results
 A normal F# test run goes through `dotnet test`: MSBuild loads, restores packages, starts the compiler, then starts a test host that loads xUnit and finds the tests. Nearly all of that time is start-up. This runner keeps the two parts that do real work, the compiler and the tests, and starts both at the same moment.
 
 1. `bin/run.sh` starts two programs joined by a pipe: the compiler and the runner. The machine has two CPUs, so each gets one.
-2. `fsc-aot` (`src/Fsc`) is the F# compiler (the FSharp.Compiler.Service package) built ahead of time into one native program with NativeAOT. It needs no .NET runtime and no JIT, so it starts in a few milliseconds. It compiles the solution and the tests file into one assembly in a scratch folder on `/tmp`, and writes `OK` or the error messages to the pipe. For bob it takes about 160 ms.
-3. `runner` (`src/Runner`) is a normal .NET program, published self-contained with ReadyToRun code. While the compiler works, the runner starts .NET, reads the tests file to cut out each test's source, and runs a few sample tests so that FsUnit, xUnit's assertions and the JSON writer are loaded and compiled. Then it reads the compiler's report from the pipe.
+2. `fsc-aot` (`src/Fsc`) is the F# compiler (the FSharp.Compiler.Service package) built ahead of time into one native program with NativeAOT. It needs no .NET runtime and no JIT, so it starts in a few milliseconds. It compiles the solution and the tests file into one assembly in a scratch folder on `/tmp`. If the compile succeeds, it parses the source files with the compiler's parser to find each test's code, and writes `OK` and that code to the pipe. Otherwise it writes the error messages. For bob the compile takes about 160 ms. Across the 156 solutions the parse takes a median of 8 ms.
+3. `runner` (`src/Runner`) is a normal .NET program, published self-contained with ReadyToRun code. While the compiler works, the runner starts .NET and runs a few sample tests so that FsUnit, xUnit's assertions and the JSON writer are loaded and compiled. Then it reads the compiler's report from the pipe.
 4. The runner loads the new assembly, finds the tests by reflection (every method with an attribute that inherits `Xunit.FactAttribute`), calls them one at a time itself, and writes `results.json`. It uses xUnit's assertion library and no xUnit runner.
 
 These choices each saved a measurable amount:
@@ -51,7 +51,7 @@ These choices each saved a measurable amount:
 - **Top-level `status`.** `pass` if every test passed, `fail` if tests ran and any did not pass, and `error` (with `message`) if the solution did not compile or had no tests.
 - **Per-test `status`.** `pass`, `fail` for a failed assertion (with xUnit's message), and `error` for any other exception, a timeout or a crash.
 - **`task_id`.** The runner reads it from the `[<Task(n)>]` attribute on each test of a concept exercise. Practice exercises have none, so the key is left out.
-- **`test_code`.** A small scanner (`src/Runner/TestSource.fs`) finds each attributed `let` or `member` in the tests file and takes its body, with the indentation removed. All 2,348 tests of the 156 exercises get their code.
+- **`test_code`.** The compiler process parses the source files with FCS's parser (`src/Runner/TestSource.fs`). It finds each attributed `let` or `member` and takes its body, with the indentation removed, and sends the bodies to the runner through the pipe. All 2,348 tests of the 156 exercises get their code. If the compiler process dies, the runner parses the files itself.
 - **`output`.** The runner captures what each test writes to stdout and stderr. It cuts it at 500 characters and adds "Output was truncated. Please limit to 500 chars".
 - **Test order.** The results are in the order of the tests file.
 - **Skipped tests.** The runner ignores `Skip = "..."`, so every test runs.
