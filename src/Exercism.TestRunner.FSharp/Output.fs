@@ -60,5 +60,18 @@ let private toJsonTestRun (testRun: TestRun) =
 let private serializeTestResults (testRun: TestRun) =
     JsonSerializer.Serialize(toJsonTestRun testRun, jsonSerializerOptions)
 
+/// Serializes a small test run, so that the JSON serializer has already built its code for these types.
+let warmUp () =
+    let testResult =
+        { Name = ""
+          Message = None
+          Output = None
+          TaskId = Some 1
+          TestCode = ""
+          Status = TestStatus.Pass
+          Line = 0 }
+
+    serializeTestResults { Message = None; Status = TestStatus.Pass; Tests = [| testResult |] } |> ignore
+
 let writeTestResults context testRun =
     File.WriteAllText(context.ResultsFile, serializeTestResults testRun)
