@@ -14,12 +14,12 @@ let private format (diagnostic: FSharpDiagnostic) =
         if diagnostic.StartLine = 0 || diagnostic.FileName = "unknown" then
             ""
         else
-            diagnostic.FileName
-            + "("
-            + string diagnostic.StartLine
-            + ","
-            + string (diagnostic.StartColumn + 1)
-            + "): "
+            diagnostic.FileName +
+            "(" +
+            string diagnostic.StartLine  +
+            ","  +
+            string (diagnostic.StartColumn + 1)  +
+            "): "
 
     // fsc.dll writes each error on one line when it gets --flaterrors, as it does from MSBuild and from
     // the runner. It puts this character in place of each line break in the message.
