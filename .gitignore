@@ -36,6 +36,9 @@ msbuild.log
 # SDK files
 global.json
 
+# The Dockerfile writes this file with rd.fsx
+rd.xml
+
 TestResults/
 
 !/bin/

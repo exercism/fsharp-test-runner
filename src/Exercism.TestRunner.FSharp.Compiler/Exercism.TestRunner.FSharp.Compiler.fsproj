@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The F# compiler, built ahead of time into one native program (NativeAOT). The runner's fast path
+       (../Exercism.TestRunner.FSharp/FastPath.fs) runs it in place of the SDK's fsc.dll, which spends
+       most of each run starting .NET and compiling the compiler's own code with the JIT. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>fsc-native</AssemblyName>
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DebugType>none</DebugType>
+    <StripSymbols>true</StripSymbols>
+    <!-- By default the build compresses the program's data, and the program unpacks it at every start.
+         Storing the data unpacked makes the file larger and each start about 30 ms faster. -->
+    <IlcDehydrate>false</IlcDehydrate>
+    <!-- The unpacked data holds about 1.6 million addresses. In a position-independent program, the
+         loader adjusts each one at every start. Linking for a fixed address avoids that work. -->
+    <PositionIndependentExecutable>false</PositionIndependentExecutable>
+    <!-- The compiler library uses reflection in ways that the build can't check, so the build reports
+         many trim warnings. If the native compiler ever fails for such a reason, the runner compiles
+         the solution with the SDK's compiler. -->
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+    <TrimmerSingleWarn>true</TrimmerSingleWarn>
+    <NoWarn>$(NoWarn);IL2104;IL3000;IL3053</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The Dockerfile writes this file with rd.fsx. -->
+    <RdXmlFile Include="rd.xml" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Keep both versions the same as the F# compiler in the Dockerfile's SDK image, so that the
+         native compiler and the SDK's compiler give the same result. SDK 10.0.401 has F# compiler
+         15.2.401, which is FSharp.Compiler.Service 43.12.401 with FSharp.Core 10.1.401. -->
+    <PackageReference Include="FSharp.Compiler.Service" Version="43.12.401" />
+    <PackageReference Update="FSharp.Core" Version="10.1.401" />
+  </ItemGroup>
+
+</Project>
