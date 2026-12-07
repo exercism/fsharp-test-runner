@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>fsc-aot</AssemblyName>
+    <RuntimeIdentifier>linux-musl-x64</RuntimeIdentifier>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <DebugType>none</DebugType>
+    <!-- By default the build compresses the program's data, and the program unpacks it
+         at every start. That took about 30 ms here. A larger file is cheaper. -->
+    <IlcDehydrate>false</IlcDehydrate>
+    <!-- Unpacked data holds 1.6 million addresses. In a position-independent program
+         the loader has to adjust each one at every start. A program linked for a fixed
+         address has them right in the file. -->
+    <PositionIndependentExecutable>false</PositionIndependentExecutable>
+    <StripSymbols>true</StripSymbols>
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+    <NoWarn>$(NoWarn);IL2026;IL2104;IL3053;IL3050;IL2057;IL2072;IL2075;IL2070;IL2067;IL2060;IL2080;IL2091</NoWarn>
+    <TrimmerSingleWarn>true</TrimmerSingleWarn>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../Runner/Compiler.fs" />
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <RdXmlFile Include="rd.xml" />
+    <DirectPInvoke Include="libc" />
+    <PackageReference Update="FSharp.Core" Version="10.0.115" />
+    <PackageReference Include="FSharp.Compiler.Service" Version="43.10.115" />
+  </ItemGroup>
+
+</Project>
