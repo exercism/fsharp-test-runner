@@ -56,9 +56,10 @@ RUN dotnet publish --arch $TARGETARCH --output /opt/test-runner --no-restore
 
 # ReadyToRun needs the runtime packs and the ReadyToRun compiler, and the native
 # compiler needs the NativeAOT compiler and the F# compiler library. Only the builds
-# use them. Removing them keeps them out of the runtime image.
-RUN rm -rf /root/.nuget/packages/microsoft.netcore.app.crossgen2.* \
-    /root/.nuget/packages/microsoft.netcore.app.runtime.* \
+# use them. Removing them keeps them out of the runtime image. The ReadyToRun compiler
+# moves to /opt/crossgen2, where the step that builds the shapes mounts it.
+RUN mv /root/.nuget/packages/microsoft.netcore.app.crossgen2.* /opt/crossgen2 && \
+    rm -rf /root/.nuget/packages/microsoft.netcore.app.runtime.* \
     /root/.nuget/packages/microsoft.aspnetcore.app.runtime.* \
     /root/.nuget/packages/microsoft.dotnet.ilcompiler \
     /root/.nuget/packages/runtime.*.microsoft.dotnet.ilcompiler \
@@ -80,10 +81,11 @@ COPY bin/run.sh bin/run.sh
 COPY --from=build /opt/fsc-native/fsc-native bin/fsc-native
 
 # Build a template project for each known project shape, for the runner's fast path.
-# The shapes and the build script are mounted for this step only, so that the image keeps
-# just what the fast path needs from each build.
+# The shapes, the build script and the ReadyToRun compiler are mounted for this step only, so
+# that the image keeps just what the fast path needs from each build.
 RUN --mount=type=bind,source=shapes,target=/tmp/shapes \
     --mount=type=bind,source=bin/build-shapes.sh,target=/tmp/build-shapes.sh \
+    --mount=type=bind,from=build,source=/opt/crossgen2,target=/tmp/crossgen2 \
     cp -R /tmp/shapes shapes && sh /tmp/build-shapes.sh
 
 ENTRYPOINT ["sh", "/opt/test-runner/bin/run.sh"]
