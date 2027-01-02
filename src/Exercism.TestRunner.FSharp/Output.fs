@@ -20,9 +20,13 @@ type JsonTestResult =
       [<JsonPropertyName("task_id")>]
       TaskId: Nullable<int> }
 
+type JsonFeatures =
+    { [<JsonPropertyName("tests")>]
+      Tests: string [] }
+
 type JsonTestRun =
-    { [<JsonPropertyName("version")>]
-      Version: int
+    { [<JsonPropertyName("features")>]
+      Features: JsonFeatures
       [<JsonPropertyName("status")>]
       Status: string
       [<JsonPropertyName("message")>]
@@ -48,8 +52,11 @@ let private toJsonTestResult (testResult: TestResult) =
       TaskId = testResult.TaskId |> Option.toNullable
       Status = toJsonTestStatus testResult.Status }
 
+let private features: JsonFeatures =
+    { Tests = [| "results_per_test"; "task_ids" |] }
+
 let private toJsonTestRun (testRun: TestRun) =
-    { Version = 3
+    { Features = features
       Message = testRun.Message |> Option.toObj
       Status = toJsonTestStatus testRun.Status
       Tests =
